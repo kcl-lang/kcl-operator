@@ -40,6 +40,7 @@ import (
 	kwhhttp "github.com/slok/kubewebhook/v2/pkg/http"
 	kwhlogrus "github.com/slok/kubewebhook/v2/pkg/log/logrus"
 	kwhmutating "github.com/slok/kubewebhook/v2/pkg/webhook/mutating"
+	kwhvalidating "github.com/slok/kubewebhook/v2/pkg/webhook/validating"
 	//+kubebuilder:scaffold:imports
 )
 
@@ -113,14 +114,42 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Get the handler for our webhook.
+	// Get the handler for our mutating webhook.
 	whHandler, err := kwhhttp.HandlerFor(kwhhttp.HandlerConfig{Webhook: wh, Logger: logger})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error creating webhook handler: %s", err)
 		os.Exit(1)
 	}
+
+	// KCLRun is not in kubewebhook's decoder scheme. ValidationHandler reads
+	// the admission JSON itself, so Obj is left unset.
+	vt := &handler.ValidationHandler{Logger: logger}
+	vcfg := kwhvalidating.WebhookConfig{
+		ID:        "kclRunValidate",
+		Validator: vt,
+		Logger:    logger,
+	}
+	vwh, err := kwhvalidating.NewWebhook(vcfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error creating validating webhook: %s", err)
+		os.Exit(1)
+	}
+	vwhHandler, err := kwhhttp.HandlerFor(kwhhttp.HandlerConfig{Webhook: vwh, Logger: logger})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error creating validating webhook handler: %s", err)
+		os.Exit(1)
+	}
+
+	// The mutating webhook configuration calls /mutate. "/" stays on the
+	// mutator so a client that posted to the previous root handler still
+	// mutates. The validating webhook configuration calls /validate.
+	mux := http.NewServeMux()
+	mux.Handle("/mutate", whHandler)
+	mux.Handle("/validate", vwhHandler)
+	mux.Handle("/", whHandler)
+
 	logger.Infof("Webhook server Listening on %s", cfg.addr)
-	err = http.ListenAndServeTLS(cfg.addr, cfg.certFile, cfg.keyFile, whHandler)
+	err = http.ListenAndServeTLS(cfg.addr, cfg.certFile, cfg.keyFile, mux)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error serving webhook: %s", err)
 		os.Exit(1)
