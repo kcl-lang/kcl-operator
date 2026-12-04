@@ -75,6 +75,7 @@ rules:
   - admissionregistration.k8s.io
   resources:
   - mutatingwebhookconfigurations
+  - validatingwebhookconfigurations
   verbs:
   - create
   - delete
@@ -171,6 +172,8 @@ spec:
       - env:
         - name: MUTATE_CONFIG
           value: kcl-webhook-server
+        - name: VALIDATE_CONFIG
+          value: kcl-validating-webhook
         - name: WEBHOOK_SERVICE
           value: kcl-webhook-server
         - name: WEBHOOK_NAMESPACE

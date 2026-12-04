@@ -82,6 +82,16 @@ The output is
 
 We can find the annotation `managed-by=kcl-operator` is added on the pod.
 
+## Validating a KCLRun
+
+Creating or updating a `KCLRun` sends that object to a validating admission webhook.
+
++ Inline KCL in `spec.source` is type-checked. A program that does not compile is rejected. Runtime checks such as `assert` still run later, when the program mutates a resource.
++ An `oci://` source is pulled and type-checked before the `KCLRun` is stored. A missing package or a program that does not compile is rejected.
++ Local paths, Git, and HTTP sources are not fetched by this webhook.
+
+`kubectl apply --dry-run=server` type-checks inline code and does not pull OCI packages.
+
 ## Guides for Developing KCL
 
 Here's what you can do in the KCL script:

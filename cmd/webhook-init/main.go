@@ -160,6 +160,12 @@ func main() {
 		logger.Errorf("unable to create `MutatingWebhookConfiguration` resources: %v", err)
 		os.Exit(1)
 	}
+	// Create `ValidatingWebhookConfiguration` for KCLRun itself.
+	err = createValidationConfig(serverCertPEM)
+	if err != nil {
+		logger.Errorf("unable to create `ValidatingWebhookConfiguration` resources: %v", err)
+		os.Exit(1)
+	}
 }
 
 // WriteFile writes data in the file at the given path
@@ -178,6 +184,7 @@ func WriteFile(filepath string, sCert *bytes.Buffer) error {
 }
 
 //+kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=mutatingwebhookconfigurations,verbs=get;list;watch;create;update;patch;delete
+//+kubebuilder:rbac:groups=admissionregistration.k8s.io,resources=validatingwebhookconfigurations,verbs=get;list;watch;create;update;patch;delete
 
 func createMutationConfig(caCert *bytes.Buffer) error {
 	var (
@@ -227,6 +234,71 @@ func createMutationConfig(caCert *bytes.Buffer) error {
 	}
 
 	if _, err := kubeClient.AdmissionregistrationV1().MutatingWebhookConfigurations().Create(context.Background(), mutateconfig, metav1.CreateOptions{}); err != nil {
+		return err
+	}
+	return nil
+}
+
+func createValidationConfig(caCert *bytes.Buffer) error {
+	var (
+		webhookNamespace, _  = os.LookupEnv("WEBHOOK_NAMESPACE")
+		validationCfgName, _ = os.LookupEnv("VALIDATE_CONFIG")
+		webhookService, _    = os.LookupEnv("WEBHOOK_SERVICE")
+	)
+	if webhookService == "" {
+		webhookService = "webhook-service"
+	}
+	if validationCfgName == "" {
+		validationCfgName = "kcl-validating-webhook"
+	}
+	config := ctrl.GetConfigOrDie()
+	kubeClient, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return err
+	}
+
+	path := "/validate"
+	fail := admissionregistrationv1.Fail
+	// Pulling an OCI package contacts a registry. Dry-run requests skip that
+	// pull; see ValidationHandler.
+	sideEffectClass := admissionregistrationv1.SideEffectClassNoneOnDryRun
+	matchPolicy := admissionregistrationv1.Equivalent
+	timeout := int32(30)
+
+	validateConfig := &admissionregistrationv1.ValidatingWebhookConfiguration{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: validationCfgName,
+		},
+		Webhooks: []admissionregistrationv1.ValidatingWebhook{{
+			Name: "kcl-validating-webhook.krm.kcl.dev",
+			ClientConfig: admissionregistrationv1.WebhookClientConfig{
+				CABundle: caCert.Bytes(),
+				Service: &admissionregistrationv1.ServiceReference{
+					Name:      webhookService,
+					Namespace: webhookNamespace,
+					Path:      &path,
+				},
+			},
+			Rules: []admissionregistrationv1.RuleWithOperations{{
+				Operations: []admissionregistrationv1.OperationType{
+					admissionregistrationv1.Create,
+					admissionregistrationv1.Update,
+				},
+				Rule: admissionregistrationv1.Rule{
+					APIGroups:   []string{"krm.kcl.dev"},
+					APIVersions: []string{"v1alpha1"},
+					Resources:   []string{"kclruns"},
+				},
+			}},
+			SideEffects:             &sideEffectClass,
+			TimeoutSeconds:          &timeout,
+			MatchPolicy:             &matchPolicy,
+			AdmissionReviewVersions: []string{"v1", "v1beta1"},
+			FailurePolicy:           &fail,
+		}},
+	}
+
+	if _, err := kubeClient.AdmissionregistrationV1().ValidatingWebhookConfigurations().Create(context.Background(), validateConfig, metav1.CreateOptions{}); err != nil {
 		return err
 	}
 	return nil
